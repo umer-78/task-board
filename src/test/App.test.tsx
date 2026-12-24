@@ -4,9 +4,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import App from '../App';
 import { STORAGE_KEY } from '../lib/storage';
 
-// The done/total figures are animated number tickers inside the summary
-// line, so match the line's whole text rather than one text node.
-const summaryLine = (re: RegExp) => (_: string, el: Element | null) => el?.tagName === 'P' && re.test(el.textContent ?? '');
+// The visible done/total figures are animated number tickers, so the summary
+// is read from the plain line that screen readers get.
+const summaryLine = (re: RegExp) => (_: string, el: Element | null) =>
+  el?.tagName === 'P' && el.classList.contains('sr-only') && re.test(el.textContent ?? '');
 
 describe('the board in a browser', () => {
   beforeEach(() => localStorage.clear());
@@ -15,6 +16,13 @@ describe('the board in a browser', () => {
     render(<App />);
     expect(screen.getByRole('heading', { name: 'Task Board' })).toBeInTheDocument();
     expect(screen.getByText(summaryLine(/1 of 3 done/))).toBeInTheDocument();
+  });
+
+  it('gives screen readers the real counts, not the animation', () => {
+    render(<App />);
+    const line = screen.getByText(summaryLine(/1 of 3 done/));
+    expect(line).toHaveAttribute('aria-live', 'polite');
+    expect(line.previousElementSibling).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('adds a task with inline tags and saves it', async () => {

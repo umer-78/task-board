@@ -64,7 +64,9 @@ export default function App() {
       <header className="top">
         <div>
           <h1>Task Board</h1>
-          <p><NumberTicker value={summary.done} /> of <NumberTicker value={summary.total} /> done · everything stays in this browser</p>
+          {/* The counters animate up from 0, so screen readers get the plain line instead. */}
+          <p aria-hidden="true"><NumberTicker value={summary.done} /> of <NumberTicker value={summary.total} /> done · everything stays in this browser</p>
+          <p className="sr-only" aria-live="polite">{summary.done} of {summary.total} done · everything stays in this browser</p>
         </div>
         <span className="spacer" />
         <button onClick={() => {
