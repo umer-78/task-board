@@ -47,3 +47,7 @@ if (!('IntersectionObserver' in globalThis)) {
   }
   (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = ImmediateIntersectionObserver;
 }
+
+// jsdom knows <dialog> but not how to open or close one.
+HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute('open', ''); };
+HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute('open'); };

@@ -2,7 +2,7 @@
 // rules can be tested without rendering anything.
 import { COLUMNS, type BoardState, type ColumnId, type Priority, type Task } from './types';
 
-export const emptyBoard = (): BoardState => ({ tasks: [], filter: '', version: 1 });
+export const emptyBoard = (): BoardState => ({ tasks: [], filter: '', limit: 3, version: 1 });
 
 // crypto.randomUUID needs a secure page and a 2022+ browser; getRandomValues works everywhere.
 export function uuid(): string {
@@ -19,7 +19,7 @@ const nextOrder = (tasks: Task[], column: ColumnId): number =>
 
 export function createTask(
   state: BoardState,
-  input: { title: string; notes?: string; column?: ColumnId; priority?: Priority; tags?: string[] },
+  input: { title: string; notes?: string; column?: ColumnId; priority?: Priority; tags?: string[]; due?: string | null; estimate?: number | null },
   now: () => string = () => new Date().toISOString(),
   id: () => string = uuid,
 ): BoardState {
@@ -34,7 +34,11 @@ export function createTask(
     priority: input.priority ?? 'medium',
     tags: (input.tags ?? []).map((tag) => tag.trim().toLowerCase()).filter(Boolean),
     createdAt: now(),
+    startedAt: column === 'todo' ? null : now(),
     completedAt: column === 'done' ? now() : null,
+    due: input.due ?? null,
+    estimate: input.estimate ?? null,
+    spent: 0,
     order: nextOrder(state.tasks, column),
   };
   return { ...state, tasks: [...state.tasks, task] };
@@ -51,6 +55,7 @@ export function updateTask(state: BoardState, id: string, patch: Partial<Task>,
       // a task cannot leave a stale completion date behind.
       if (patch.column && patch.column !== task.column) {
         next.completedAt = patch.column === 'done' ? now() : null;
+        next.startedAt = patch.column === 'todo' ? null : task.startedAt ?? now();
       }
       return next;
     }),
@@ -80,6 +85,7 @@ export function moveTask(state: BoardState, id: string, column: ColumnId, index?
           ...t,
           column,
           order: reordered.get(id) ?? 0,
+          startedAt: column === 'todo' ? null : (t.startedAt ?? now()),
           completedAt: column === 'done' ? (t.completedAt ?? now()) : null,
         };
       }
@@ -94,6 +100,21 @@ export function nudge(state: BoardState, id: string, direction: -1 | 1): BoardSt
   if (!task) return state;
   const next = COLUMNS[COLUMNS.indexOf(task.column) + direction];
   return next ? moveTask(state, id, next) : state;
+}
+
+/** Move a task up or down inside its own column. */
+export function reorder(state: BoardState, id: string, direction: -1 | 1): BoardState {
+  const task = state.tasks.find((t) => t.id === id);
+  if (!task) return state;
+  const column = state.tasks.filter((t) => t.column === task.column).sort((a, b) => a.order - b.order);
+  const to = column.findIndex((t) => t.id === id) + direction;
+  return to < 0 || to >= column.length ? state : moveTask(state, id, task.column, to);
+}
+
+/** Time from a focus session, added to the task it was spent on. */
+export function addTime(state: BoardState, id: string, seconds: number): BoardState {
+  if (!(seconds >= 1)) return state;
+  return { ...state, tasks: state.tasks.map((t) => (t.id === id ? { ...t, spent: t.spent + Math.round(seconds) } : t)) };
 }
 
 export function visibleTasks(state: BoardState, column: ColumnId): Task[] {
@@ -123,10 +144,4 @@ export function stats(state: BoardState) {
 
 export function clearDone(state: BoardState): BoardState {
   return { ...state, tasks: state.tasks.filter((task) => task.column !== 'done') };
-}
-
-/** Parse "#tag" markers out of a title: "Fix login #auth #urgent". */
-export function parseTitle(raw: string): { title: string; tags: string[] } {
-  const tags = [...raw.matchAll(/#([\w-]+)/g)].map((match) => match[1]!.toLowerCase());
-  return { title: raw.replace(/#[\w-]+/g, '').replace(/\s+/g, ' ').trim(), tags };
 }

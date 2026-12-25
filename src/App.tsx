@@ -1,195 +1,118 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { Board3D } from './components/Board3D';
+import { Columns } from './components/Columns';
+import { BoardsDialog, HelpDialog } from './components/Dialogs';
+import { FocusBar } from './components/FocusBar';
+import { InsightsPanel } from './components/InsightsPanel';
+import { QuickAdd } from './components/QuickAdd';
+import { SharedBoard } from './components/SharedBoard';
+import { Toast, useToast } from './components/Toast';
+import { Toolbar } from './components/Toolbar';
 import { BlurFade } from './components/ui/blur-fade';
 import { NumberTicker } from './components/ui/number-ticker';
-import { ShimmerButton } from './components/ui/shimmer-button';
-import { Column } from './components/Column';
-import { TaskCard } from './components/TaskCard';
-import {
-  clearDone, createTask, deleteTask, emptyBoard, moveTask, nudge, parseTitle, stats, updateTask, visibleTasks,
-} from './lib/board';
-import { exportJson, importJson, load, save } from './lib/storage';
-import { COLUMNS, type BoardState } from './lib/types';
+import { clearDone, createTask, stats, visibleTasks } from './lib/board';
+import { insights } from './lib/insights';
+import { toHash } from './lib/share';
+import { COLUMNS, type BoardState, type ColumnId } from './lib/types';
+import { useBoard } from './lib/useBoard';
+import { useFocusSession } from './lib/useFocusSession';
+import { useShortcuts } from './lib/useShortcuts';
 
-const SAMPLE = [
-  { title: 'Read the README #docs', column: 'todo' as const },
-  { title: 'Drag a card, or press → to move it', column: 'doing' as const },
-  { title: 'Everything is saved in this browser #local', column: 'done' as const },
-];
+/** "Today" and "late" change with the clock, so a board left open keeps up. */
+function useNow() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 60000); return () => window.clearInterval(timer); }, []);
+  return now;
+}
+
+async function copyLink(state: BoardState, say: (text: string) => void) {
+  const url = `${window.location.origin}${window.location.pathname}${await toHash(state)}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    say('Link copied. It holds a copy of the board as it is now; nothing was uploaded.');
+  } catch {
+    window.prompt('Copy this link. It holds a copy of the board as it is now.', url);
+  }
+}
 
 export default function App() {
-  const [state, setState] = useState<BoardState>(() => {
-    const loaded = load();
-    if (loaded.tasks.length) return loaded;
-    return SAMPLE.reduce((acc, task) => {
-      const { title, tags } = parseTitle(task.title);
-      return createTask(acc, { title, tags, column: task.column });
-    }, emptyBoard());
-  });
-  const [dragging, setDragging] = useState<string | null>(null);
-  const [saveFailed, setSaveFailed] = useState(false);
-  const [draft, setDraft] = useState('');
-  const [focusId, setFocusId] = useState<string | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  // Ids that were on screen in the last render. A card that was already visible
-  // is moving between columns, so it glides across instead of fading in again.
-  const shown = useRef<Set<string> | null>(null);
-  const firstRender = shown.current === null;
+  const { state, setState, saveFailed, isExample, canUndo, back, forward } = useBoard();
+  const { message, say, hush } = useToast();
+  const focus = useFocusSession(state, setState, say);
+  const now = useNow();
+  const [dueOnly, setDueOnly] = useState(false);
+  const newTask = useRef<HTMLInputElement>(null);
+  const filter = useRef<HTMLInputElement>(null);
+  const help = useRef<HTMLDialogElement>(null);
+  const boards = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => { setSaveFailed(!save(state)); }, [state]);
-  useEffect(() => {
-    shown.current = new Set(COLUMNS.flatMap((column) => visibleTasks(state, column).map((task) => task.id)));
+  const undo = useCallback(() => { back(); hush(); }, [back, hush]);
+  const showHelp = useCallback(() => help.current?.showModal(), []);
+  const showBoards = () => boards.current?.showModal();
+  const replace = (board: BoardState, text: string) => { setState({ ...board, filter: '' }); say(text, true); };
+  useShortcuts({
+    onNew: useCallback(() => newTask.current?.focus(), []), onFilter: useCallback(() => filter.current?.focus(), []),
+    onHelp: showHelp, onUndo: undo, onRedo: forward,
   });
 
   const summary = useMemo(() => stats(state), [state]);
-  // cards per column, for the 3D backdrop that mirrors the board
-  const counts = useMemo(
-    () => COLUMNS.map((column) => state.tasks.filter((task) => task.column === column).length) as [number, number, number],
-    [state.tasks],
-  );
-
-  const add = () => {
-    const { title, tags } = parseTitle(draft);
-    if (!title) return;
-    setState((current) => createTask(current, { title, tags }));
-    setDraft('');
-  };
+  const pressing = useMemo(() => { const i = insights(state, now); return i.overdue + i.dueToday; }, [state, now]);
+  // cards per column, for the 3D model that mirrors the board
+  const counts = useMemo(() => COLUMNS.map((column) => state.tasks.filter((task) => task.column === column).length) as [number, number, number], [state.tasks]);
+  const inView = useCallback((column: ColumnId) => visibleTasks(state, column)
+    .filter((task) => !dueOnly || (task.column !== 'done' && task.due !== null && new Date(`${task.due.slice(0, 10)}T00:00:00`) <= now)), [state, dueOnly, now]);
 
   return (
     <div className="app">
-      <Board3D counts={counts} />
       <a className="site-crumb" href="https://umer-78.github.io/">← All projects</a>
       <BlurFade>
-      <header className="top">
-        <div>
-          <h1>Task Board</h1>
-          <p><NumberTicker value={summary.done} /> of <NumberTicker value={summary.total} /> done · everything stays in this browser</p>
-        </div>
-        <span className="spacer" />
-        <button onClick={() => {
-          const blob = new Blob([exportJson(state)], { type: 'application/json' });
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = 'task-board.json';
-          link.click();
-          URL.revokeObjectURL(url);
-        }}>Export</button>
-        <button onClick={() => fileInput.current?.click()}>Import</button>
-        <input
-          ref={fileInput}
-          type="file"
-          accept="application/json"
-          hidden
-          aria-label="Import a board file"
-          onChange={async (event) => {
-            const file = event.target.files?.[0];
-            if (!file) return;
-            try {
-              setState(importJson(await file.text()));
-            } catch (error) {
-              alert(error instanceof Error ? error.message : 'That file could not be read.');
-            }
-            event.target.value = '';
-          }}
-        />
-        <button onClick={() => setState(clearDone)} disabled={!summary.done}>Clear done</button>
-      </header>
+        <header className="top">
+          <div>
+            <h1>Task Board</h1>
+            {/* The counters animate up from 0, so screen readers get the plain line instead. */}
+            <p aria-hidden="true"><NumberTicker value={summary.done} /> of <NumberTicker value={summary.total} /> done · everything stays in this browser</p>
+            <p className="sr-only" aria-live="polite">{summary.done} of {summary.total} done · everything stays in this browser</p>
+          </div>
+          <Board3D counts={counts} />
+        </header>
       </BlurFade>
 
+      <SharedBoard onOpen={(board) => replace(board, 'Opened the shared board.')} />
       {saveFailed && (
-        <p role="status" style={{ color: 'var(--high)' }}>
+        <p role="status" className="save-failed">
           Changes cannot be saved in this browser (private mode or storage is full), so they will be
           lost when you close the tab. Export to keep them.
         </p>
       )}
 
       <BlurFade delay={0.08}>
-      <div className="toolbar">
-        <div className="new">
-          <label className="sr-only" htmlFor="new-task">New task</label>
-          <input
-            id="new-task"
-            placeholder="What needs doing?  Add #tags inline"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Enter') add(); }}
-          />
-          <ShimmerButton className="primary" onClick={add}>Add</ShimmerButton>
-        </div>
-        <label className="sr-only" htmlFor="filter">Filter tasks</label>
-        <input
-          id="filter"
-          type="search"
-          placeholder="Filter by text or #tag"
-          value={state.filter}
-          onChange={(event) => setState((current) => ({ ...current, filter: event.target.value }))}
+        <QuickAdd now={now} inputRef={newTask} onAdd={({ priority, ...task }) => setState((current) => createTask(current, { ...task, ...(priority ? { priority } : {}) }))} />
+        <Toolbar
+          filter={state.filter} filterRef={filter} onFilter={(text) => setState((current) => ({ ...current, filter: text }))}
+          dueOnly={dueOnly} onDueOnly={() => setDueOnly((on) => !on)} pressing={pressing}
+          canUndo={canUndo} hasTasks={summary.total > 0} hasDone={summary.done > 0}
+          onUndo={undo} onShare={() => { void copyLink(state, say); }} onBoards={showBoards} onClearDone={() => setState(clearDone)} onHelp={showHelp}
         />
-      </div>
       </BlurFade>
-
+      {isExample && <p className="example">This is an example board. Change anything, or start your own from <button onClick={showBoards}>Boards</button></p>}
       <div className="progress" aria-hidden="true"><i style={{ width: `${summary.percent}%` }} /></div>
 
-      <MotionConfig reducedMotion="user" transition={{ type: 'spring', stiffness: 520, damping: 42, mass: 0.9 }}>
-        <LayoutGroup>
-          <div className="board">
-            {COLUMNS.map((column) => {
-              const tasks = visibleTasks(state, column);
-              return (
-                <Column
-                  key={column}
-                  id={column}
-                  count={tasks.length}
-                  onDrop={(taskId) => setState((current) => moveTask(current, taskId, column))}
-                >
-                  <AnimatePresence mode="popLayout">
-                    {tasks.map((task, index) => (
-                      <motion.div
-                        key={task.id}
-                        layoutId={task.id}
-                        layout="position"
-                        className="card-shell"
-                        initial={shown.current?.has(task.id) ? false : { opacity: 0, y: 12, scale: 0.97 }}
-                        animate={{
-                          opacity: 1, y: 0, scale: 1,
-                          transition: { duration: 0.32, ease: [0.22, 1, 0.36, 1], delay: firstRender ? 0.16 + index * 0.06 : 0 },
-                        }}
-                        exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.18 } }}
-                      >
-                        <TaskCard
-                          task={task}
-                          dragging={dragging === task.id}
-                          focusOnMount={focusId === task.id}
-                          onFocused={() => setFocusId(null)}
-                          onDragStart={() => setDragging(task.id)}
-                          onDragEnd={() => setDragging(null)}
-                          onChange={(patch) => setState((current) => updateTask(current, task.id, patch))}
-                          onDelete={() => setState((current) => deleteTask(current, task.id))}
-                          onNudge={(direction) => {
-                            setState((current) => nudge(current, task.id, direction));
-                            setFocusId(task.id);
-                          }}
-                        />
-                      </motion.div>
-                    ))}
-                  </AnimatePresence>
-                  {!tasks.length && (
-                    <motion.p className="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>Nothing here.</motion.p>
-                  )}
-                </Column>
-              );
-            })}
-          </div>
-        </LayoutGroup>
-      </MotionConfig>
+      <Columns state={state} setState={setState} now={now} inView={inView} filtered={!!state.filter || dueOnly} timing={focus.session?.taskId ?? null} onTime={focus.toggle} say={say} />
+      <InsightsPanel state={state} now={now} />
 
       <footer>
-        Drag cards, or focus one and press <kbd>←</kbd> / <kbd>→</kbd> to move it,{' '}
-        <kbd>Enter</kbd> to edit and <kbd>Delete</kbd> to remove.
+        Drag cards with a mouse, or hold one with a finger. On a keyboard press <kbd>?</kbd> for every shortcut.
         {summary.tags.length > 0 && <> Tags in use: {summary.tags.map((tag) => `#${tag}`).join(' ')}.</>}
         {' '}<a href="https://github.com/umer-78/task-board">Source on GitHub</a>
       </footer>
+
+      <Toast message={message} raised={!!focus.task} onUndo={undo} />
+      <AnimatePresence>
+        {focus.session && focus.task && <FocusBar key={focus.session.startedAt} title={focus.task.title} session={focus.session} onEnd={focus.end} />}
+      </AnimatePresence>
+      <HelpDialog of={help} />
+      <BoardsDialog of={boards} state={state} onReplace={replace} onProblem={say} />
     </div>
   );
 }

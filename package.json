@@ -1,7 +1,7 @@
 {
   "name": "task-board",
   "version": "1.0.0",
-  "description": "Kanban board in React and TypeScript: keyboard moves as well as drag and drop, inline tags, filtering, JSON export and local storage.",
+  "description": "Kanban board in React and TypeScript: one-line task entry, drag by mouse, touch or keyboard, undo, focus timer, insights and boards you can share in a link.",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "coverage": "vitest run --coverage"
   },
   "author": "Umer Hashmi",
   "license": "MIT",
@@ -28,6 +29,7 @@
     "@types/react-dom": "^18.3.0",
     "@types/three": "^0.186.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "@vitest/coverage-v8": "^4.1.12",
     "jsdom": "^31.3.0",
     "typescript": "^5.5.4",
     "vite": "^6.4.5",

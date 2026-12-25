@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clearDone, createTask, deleteTask, emptyBoard, moveTask, nudge, parseTitle, stats, updateTask, uuid, visibleTasks,
+  clearDone, createTask, deleteTask, emptyBoard, moveTask, nudge, stats, updateTask, uuid, visibleTasks,
 } from '../lib/board';
+import { parseQuick } from '../lib/quickAdd';
 import { exportJson, importJson, load, save, STORAGE_KEY } from '../lib/storage';
 import type { BoardState } from '../lib/types';
 
@@ -41,8 +42,8 @@ describe('tasks', () => {
   });
 
   it('parses inline #tags out of the title', () => {
-    expect(parseTitle('Fix login #auth #urgent')).toEqual({ title: 'Fix login', tags: ['auth', 'urgent'] });
-    expect(parseTitle('No tags here')).toEqual({ title: 'No tags here', tags: [] });
+    expect(parseQuick('Fix login #auth #urgent')).toMatchObject({ title: 'Fix login', tags: ['auth', 'urgent'] });
+    expect(parseQuick('No tags here')).toMatchObject({ title: 'No tags here', tags: [] });
   });
 });
 

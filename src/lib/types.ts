@@ -18,12 +18,22 @@ export interface Task {
   priority: Priority;
   tags: string[];
   createdAt: string;
+  /** When it first left To do; cleared if it goes back there. */
+  startedAt: string | null;
   completedAt: string | null;
+  /** A local date (2027-01-15), or a date and time (2027-01-15T15:30). */
+  due: string | null;
+  /** Minutes it should take. */
+  estimate: number | null;
+  /** Seconds spent on it in focus sessions. */
+  spent: number;
   order: number;
 }
 
 export interface BoardState {
   tasks: Task[];
   filter: string;
+  /** How many tasks may be in Doing at once before the column says so. */
+  limit: number;
   version: 1;
 }

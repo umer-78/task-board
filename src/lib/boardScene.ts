@@ -4,8 +4,9 @@ import * as THREE from 'three';
  * The page's 3D backdrop: a tilted board with the same three columns and the
  * same number of cards in each as the board you are editing. Move a task and a
  * card lifts out of one column and lands in the other; add or clear tasks and
- * cards drop in or fade away. It sits in the empty space below the board,
- * pauses when the tab is hidden and holds still for reduced motion.
+ * cards drop in or fade away. It stands beside the title in its own space,
+ * turns with the pointer, pauses when it is out of sight or the tab is hidden,
+ * and holds still for reduced motion.
  */
 export type Counts = [number, number, number];
 
@@ -14,15 +15,18 @@ export interface BoardScene {
   dispose(): void;
 }
 
+// The painted lanes of the page (index.css), and white cards on them.
 const TINT = {
-  light: ['#7c3aed', '#0284c7', '#16a34a'],
-  dark: ['#a78bfa', '#38bdf8', '#4ade80'],
+  light: ['#f3bf2f', '#ef6b4a', '#4fae86'],
+  dark: ['#c79418', '#c64c2d', '#2f8462'],
 };
+const PAPER = { light: '#ffffff', dark: '#f1eee4' };
 const COLUMN_X = [-2.55, 0, 2.55];
 const TRAY_W = 2.3;
 const TRAY_H = 4.6;
 const CARD_W = 1.95;
 const CARD_H = 0.46;
+const REST = { x: -0.92, y: 0, z: 0.42 }; // how the model stands when nothing is turning it
 const SLOTS = 7; // cards shown per column before they start to pack closer
 
 function roundedRect(w: number, h: number, r: number) {
@@ -68,30 +72,37 @@ export function createBoardScene(host: HTMLElement, initial: Counts): BoardScene
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(26, 1, 0.1, 80);
   camera.position.set(0, 0, 18);
-  scene.add(new THREE.AmbientLight(0xffffff, 1.1));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-  sun.position.set(-3, 5, 8);
+  scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.set(-5, 7, 9);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -6;
+  sun.shadow.camera.right = sun.shadow.camera.top = 6;
+  sun.shadow.radius = 5;
+  sun.shadow.bias = -0.002;
   scene.add(sun);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const root = new THREE.Group();
   const board = new THREE.Group();
-  board.rotation.set(-1.05, 0, 0.1);
+  board.rotation.set(REST.x, REST.y, REST.z);
   root.add(board);
   scene.add(root);
 
   // ── The three columns ──
-  const trayShape = roundedRect(TRAY_W, TRAY_H, 0.22);
-  const trayGeo = new THREE.ShapeGeometry(trayShape, 12);
-  const edgeGeo = new THREE.BufferGeometry().setFromPoints(trayShape.getPoints(12).map((p) => new THREE.Vector3(p.x, p.y, 0)));
-  const chipGeo = new THREE.ShapeGeometry(roundedRect(0.9, 0.16, 0.08), 6);
+  const trayGeo = new THREE.ExtrudeGeometry(roundedRect(TRAY_W, TRAY_H, 0.2), { depth: 0.22, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2, curveSegments: 10 });
+  trayGeo.translate(0, 0, -0.28);
+  const chipGeo = new THREE.ShapeGeometry(roundedRect(0.9, 0.15, 0.07), 6);
   const trays = COLUMN_X.map((x) => {
-    const fill = new THREE.Mesh(trayGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
-    const edge = new THREE.LineLoop(edgeGeo, new THREE.LineBasicMaterial({ transparent: true }));
-    const chip = new THREE.Mesh(chipGeo, new THREE.MeshBasicMaterial({ transparent: true }));
-    fill.position.x = edge.position.x = x;
-    chip.position.set(x - TRAY_W / 2 + 0.62, TRAY_H / 2 - 0.26, 0.01);
-    board.add(fill, edge, chip);
-    return { fill, edge, chip };
+    const slab = new THREE.Mesh(trayGeo, new THREE.MeshStandardMaterial({ roughness: 0.8 }));
+    const chip = new THREE.Mesh(chipGeo, new THREE.MeshBasicMaterial({ color: '#1b1e1f', transparent: true, opacity: 0.75 }));
+    slab.receiveShadow = true;
+    slab.position.x = x;
+    chip.position.set(x - TRAY_W / 2 + 0.66, TRAY_H / 2 - 0.27, 0.01);
+    board.add(slab, chip);
+    return { slab, chip };
   });
 
   // ── Cards ──
@@ -104,6 +115,7 @@ export function createBoardScene(host: HTMLElement, initial: Counts): BoardScene
   const home = (c: Card, n: number) => new THREE.Vector3(COLUMN_X[c.col]!, slotY(c.slot, n), 0.05 + c.slot * 0.004);
   const makeCard = (col: number, fromAbove: boolean): Card => {
     const mesh = new THREE.Mesh(cardGeo, new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.08, transparent: true }));
+    mesh.castShadow = true;
     board.add(mesh);
     const card: Card = { mesh, col, slot: 0, pos: new THREE.Vector3(COLUMN_X[col]!, TRAY_H / 2 + (fromAbove ? 1.2 : 0), fromAbove ? 2.4 : 0.05), vel: new THREE.Vector3(), hop: 0, life: fromAbove ? 0 : 1, leaving: false, seed: Math.random() * 6.28 };
     cards.push(card);
@@ -113,15 +125,8 @@ export function createBoardScene(host: HTMLElement, initial: Counts): BoardScene
   const tint = () => (dark.matches ? TINT.dark : TINT.light);
   const paint = () => {
     const t = tint();
-    trays.forEach((tray, i) => {
-      tray.fill.material.color.set(t[i]!);
-      tray.fill.material.opacity = dark.matches ? 0.09 : 0.07;
-      tray.edge.material.color.set(t[i]!);
-      tray.edge.material.opacity = dark.matches ? 0.45 : 0.4;
-      tray.chip.material.color.set(t[i]!);
-      tray.chip.material.opacity = 0.9;
-    });
-    for (const c of cards) c.mesh.material.color.set(t[c.col]!).lerp(new THREE.Color(dark.matches ? '#1e232d' : '#ffffff'), dark.matches ? 0.55 : 0.72);
+    trays.forEach((tray, i) => { tray.slab.material.color.set(t[i]!); });
+    for (const c of cards) c.mesh.material.color.set(dark.matches ? PAPER.dark : PAPER.light);
   };
 
   const columnsOf = () => [0, 1, 2].map((col) => cards.filter((c) => !c.leaving && c.col === col));
@@ -146,42 +151,38 @@ export function createBoardScene(host: HTMLElement, initial: Counts): BoardScene
     wake();
   };
 
-  // ── Layout: fit the board's projected outline into the empty space below the page's board ──
-  const corners = COLUMN_X.flatMap((x) => [-1, 1].flatMap((sx) => [-1, 1].map((sy) => new THREE.Vector3(x + (sx * TRAY_W) / 2, (sy * TRAY_H) / 2, 0))));
+  // ── Layout: fit the whole model into its own box, whatever shape that is ──
+  const corners = COLUMN_X.flatMap((x) => [-1, 1].flatMap((sx) => [-1, 1].flatMap((sy) => [-0.3, 0.9].map((z) => new THREE.Vector3(x + (sx * TRAY_W) / 2, (sy * TRAY_H) / 2, z)))));
   const v = new THREE.Vector3();
-  const outline = (w: number, h: number) => {
+  const outline = () => {
     root.updateMatrixWorld(true);
     let x0 = Infinity; let x1 = -Infinity; let y0 = Infinity; let y1 = -Infinity;
     for (const c of corners) {
       v.copy(c).applyMatrix4(board.matrixWorld).project(camera);
-      const x = ((v.x + 1) / 2) * w;
-      const y = ((1 - v.y) / 2) * h;
-      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
     }
     return { w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
   };
   const layout = () => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    if (!w || !h) return;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
-    const wide = w >= 900;
-    const box = wide ? { x: 0.36 * w, y: 0.72 * h, w: 0.58 * w, h: 0.28 * h - 14 } : { x: 0.05 * w, y: 0.74 * h, w: 0.9 * w, h: 0.26 * h - 12 };
-    const pxPerUnit = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.z);
-    board.rotation.set(-1.05, 0, 0.1);
+    const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.z;
+    board.rotation.set(REST.x, REST.y, REST.z);
     root.position.set(0, 0, 0);
     root.scale.setScalar(1);
     // perspective makes size depend on position a little, so fit twice
     for (let i = 0; i < 2; i++) {
-      const o = outline(w, h);
-      root.scale.multiplyScalar(Math.min(box.w / o.w, box.h / o.h));
-      const p = outline(w, h);
-      root.position.x += (box.x + box.w / 2 - p.cx) / pxPerUnit;
-      root.position.y -= (box.y + box.h / 2 - p.cy) / pxPerUnit;
+      const o = outline();
+      root.scale.multiplyScalar(Math.min(1.72 / o.w, 1.72 / o.h));
+      const p = outline();
+      root.position.x -= p.cx * halfH * camera.aspect;
+      root.position.y -= p.cy * halfH;
     }
-    host.classList.toggle('narrow', !wide);
     wake();
   };
 
@@ -199,9 +200,10 @@ export function createBoardScene(host: HTMLElement, initial: Counts): BoardScene
   let last = 0;
   let time = 0;
   let shown = false;
+  let visible = true;
   const frame = (now: number) => {
     raf = 0;
-    if (document.hidden) return;
+    if (document.hidden || !visible) return;
     const calm = still.matches;
     const dt = last ? Math.min(0.05, Math.max(0, (now - last) / 1000)) : 1 / 60;
     last = now;
@@ -209,7 +211,7 @@ export function createBoardScene(host: HTMLElement, initial: Counts): BoardScene
     const k = calm ? 1 : 1 - Math.pow(0.002, dt);
     tilt.x += (tilt.tx - tilt.x) * k;
     tilt.y += (tilt.ty - tilt.y) * k;
-    board.rotation.set(-1.05 + tilt.y, tilt.x, 0.1 + Math.sin(time * 0.35) * 0.02);
+    board.rotation.set(REST.x + tilt.y, REST.y, REST.z + tilt.x + Math.sin(time * 0.35) * 0.05);
     const counts = columnsOf().map((l) => l.length);
     let moving = false;
     for (const c of [...cards]) {
@@ -247,7 +249,10 @@ export function createBoardScene(host: HTMLElement, initial: Counts): BoardScene
 
   const onVisibility = () => { last = 0; if (!document.hidden) wake(); };
   const onTheme = () => { paint(); wake(); };
-  window.addEventListener('resize', layout);
+  const sizes = new ResizeObserver(layout);
+  sizes.observe(host);
+  const sight = new IntersectionObserver(([entry]) => { visible = !!entry?.isIntersecting; last = 0; if (visible) wake(); });
+  sight.observe(host);
   document.addEventListener('visibilitychange', onVisibility);
   dark.addEventListener('change', onTheme);
   still.addEventListener('change', wake);
@@ -261,13 +266,14 @@ export function createBoardScene(host: HTMLElement, initial: Counts): BoardScene
     dispose() {
       cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onPointer);
-      window.removeEventListener('resize', layout);
+      sizes.disconnect();
+      sight.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       dark.removeEventListener('change', onTheme);
       still.removeEventListener('change', wake);
       for (const c of cards) c.mesh.material.dispose();
-      trays.forEach((t) => { t.fill.material.dispose(); t.edge.material.dispose(); t.chip.material.dispose(); });
-      [trayGeo, edgeGeo, chipGeo, cardGeo].forEach((g) => g.dispose());
+      trays.forEach((t) => { t.slab.material.dispose(); t.chip.material.dispose(); });
+      [trayGeo, chipGeo, cardGeo].forEach((g) => g.dispose());
       renderer.dispose();
       renderer.domElement.remove();
     },
