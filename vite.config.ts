@@ -13,5 +13,11 @@ export default defineConfig(({ command }) => ({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    coverage: {
+      include: ['src/**'],
+      // the 3D model needs a real graphics card, so it is looked at, not unit tested
+      exclude: ['src/main.tsx', 'src/lib/boardScene.ts', 'src/test/**', 'src/**/*.d.ts'],
+      thresholds: { lines: 90, statements: 88 },
+    },
   },
 }));
